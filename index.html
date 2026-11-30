@@ -2321,12 +2321,15 @@ function renderSchedule() {
 
       let tierSessionsHtml = '';
       if (tiered) {
-        const myTier = myMainSignup ? regTier(myMainSignup) : 0;
-        const line = (t, left) => `<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:3px 0"><span>🕐 <strong>${tierRange(ev, t)} CT</strong> · ${money(tierCost(ev, t))}${myTier === t ? ' <span style="color:var(--success);font-weight:700">· Your session</span>' : ''}</span><span style="color:${left > 0 ? 'var(--muted)' : 'var(--danger)'}">${left > 0 ? left + ' spot' + (left > 1 ? 's' : '') + ' left' : 'Full'}</span></div>`;
+        const mine = myMainSignup ? partyTiers(myMainSignup) : [];
+        const myCount = (t) => mine.filter(x => x === t).length;
+        const split = myCount(1) > 0 && myCount(2) > 0;
+        const line = (t, left) => `<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:3px 0"><span>🕐 <strong>${tierRange(ev, t)} CT</strong> · ${money(tierCost(ev, t))}${myCount(t) ? ` <span style="color:var(--success);font-weight:700">· ${split ? myCount(t) + ' of your group' : 'Your session'}</span>` : ''}</span><span style="color:${left > 0 ? 'var(--muted)' : 'var(--danger)'}">${left > 0 ? left + ' spot' + (left > 1 ? 's' : '') + ' left' : 'Full'}</span></div>`;
         const s1 = fmtClock(ev.startTime), s2 = fmtClock(ev.tier2StartTime);
         let note = '';
-        if (myMainSignup && myTier === 2 && !myMainSignup.tier2Only) note = `You're in the ${s2} session. If a spot opens in the ${s1} session you'll be moved up automatically (${money(ev.cost)}) and we'll email you.`;
-        else if (myMainSignup && myTier === 2) note = `You're signed up for the ${s2} session only, so you won't be moved up.`;
+        if (split) note = `Your group is split between sessions. As ${s1} spots open, those in the ${s2} session are moved up automatically (${money(ev.cost)}).`;
+        else if (myCount(2) && !myMainSignup.tier2Only) note = `You're in the ${s2} session. If a spot opens in the ${s1} session you'll be moved up automatically (${money(ev.cost)}) and we'll email you.`;
+        else if (myCount(2)) note = `You're signed up for the ${s2} session only, so you won't be moved up.`;
         else if (!myMainSignup && !myWaitlist && tRoom.avail1 <= 0 && tRoom.avail2 > 0) note = `The ${s1} session is full. You can still join the ${s2} session, and if a ${s1} spot opens you'll be moved up and pay the ${money(ev.cost)} rate.`;
         tierSessionsHtml = `<div style="margin-top:6px;font-size:13px;color:var(--text);background:rgba(255,255,255,.04);border:1px solid var(--border);border-radius:7px;padding:8px 11px;line-height:1.5">${line(1, tRoom.avail1)}${line(2, tRoom.avail2)}${note ? `<div style="margin-top:4px;padding-top:6px;border-top:1px solid var(--border);color:var(--gold)">${note}</div>` : ''}</div>`;
       }
@@ -2763,13 +2766,14 @@ function refreshTierSignupUI() {
   document.getElementById('esm-tier2only-label').innerHTML = `I only want the <strong>${r2}</strong> session. Don't move me up to the ${s1} session.`;
 
   let info, unit;
-  if (plan.tier === 1) {
+  if (plan.n1 && plan.n2) {
+    info = `Your group will be split: <strong>${plan.n1}</strong> in the <strong>${r1} CT</strong> session (${money(ev.cost)} each) and <strong>${plan.n2}</strong> in the <strong>${r2} CT</strong> session (${money(ev.tier2Cost)} each). You get the first spot, then your guests in the order listed. When ${s1} spots open, anyone in your group still in the ${s2} session is moved up in turn, based on when they signed up. To keep your whole group in the ${s2} session, check the box below.`;
+    unit = ev.cost;
+  } else if (plan.tier === 1) {
     info = `You'll be in the <strong>${r1} CT</strong> session at <strong>${money(ev.cost)}</strong> per person. Prefer to start later? Check the box below.`;
     unit = ev.cost;
   } else if (plan.tier === 2 && !only2) {
-    info = plan.room.avail1 > 0
-      ? `Only ${plan.room.avail1} spot${plan.room.avail1 > 1 ? 's are' : ' is'} left in the ${s1} session, which isn't enough for your group of ${size}. To keep everyone together, your whole group will start in the <strong>${r2} CT</strong> session at <strong>${money(ev.tier2Cost)}</strong> each. If enough ${s1} spots open up, your group will be moved up automatically at the ${money(ev.cost)} rate and we'll email you. Want to stay in the ${s2} session no matter what? Check the box below.`
-      : `The ${s1} session is full, so you'll start in the <strong>${r2} CT</strong> session at <strong>${money(ev.tier2Cost)}</strong> per person. You can still make the ${s1} session: if a spot opens, you'll be moved up automatically at the ${money(ev.cost)} rate and we'll email you. Want to stay in the ${s2} session no matter what? Check the box below.`;
+    info = `The ${s1} session is full, so you'll start in the <strong>${r2} CT</strong> session at <strong>${money(ev.tier2Cost)}</strong> per person. You can still make the ${s1} session: as spots open, you'll be moved up automatically at the ${money(ev.cost)} rate. Want to stay in the ${s2} session no matter what? Check the box below.`;
     unit = ev.tier2Cost;
   } else if (plan.tier === 2) {
     info = `You'll play the <strong>${r2} CT</strong> session only at <strong>${money(ev.tier2Cost)}</strong> per person. You won't be moved to the earlier session.`;
@@ -2813,9 +2817,19 @@ function updatePriceTotal(skipTierRefresh) {
       .reduce((s, r) => s + 1 + (r.guests?.length || 0), 0);
     available = Math.max(0, ev.spots - taken);
   }
-  const total = (1 + guestCountNow) * unitCost;
+  let total = (1 + guestCountNow) * unitCost;
+  let splitNote = '';
+  if (isTiered(ev)) {
+    const only2 = !!document.getElementById('checkTier2Only')?.checked;
+    const plan = planNewSignup(ev, regsCache[selectedEventId] || [], only2, 1 + guestCountNow);
+    if (plan.n1 && plan.n2) {
+      // Seated people pay their own session's price; anyone waitlisted is estimated at the Session 2 price.
+      total = plan.n1 * tierCost(ev, 1) + (1 + guestCountNow - plan.n1) * tierCost(ev, 2);
+      splitNote = ` (${plan.n1} × ${money(ev.cost)} + ${1 + guestCountNow - plan.n1} × ${money(ev.tier2Cost)})`;
+    }
+  }
   let text = guestCountNow > 0
-    ? `Total: $${total.toFixed(2)} for you + ${guestCountNow} guest${guestCountNow > 1 ? 's' : ''}`
+    ? `Total: $${total.toFixed(2)} for you + ${guestCountNow} guest${guestCountNow > 1 ? 's' : ''}${splitNote}`
     : '';
   if (guestCountNow > 0 && 1 + guestCountNow > available) {
     const waitGuests = guestCountNow - Math.max(0, available - 1);
@@ -2869,7 +2883,8 @@ async function confirmSignup() {
 
   // Registrant takes a spot first, then guests in order until spots run out.
   // Anyone who doesn't fit is saved as a pending (waitlisted) guest.
-  const fitGuests = isFull ? [] : guests.slice(0, Math.max(0, available - 1));
+  const fitGuests = isFull ? [] : guests.slice(0, Math.max(0, available - 1))
+    .map((g, i) => tierPlan ? { ...g, tier: tierPlan.seats[i + 1] } : g);
   const pendingGuests = guests.slice(fitGuests.length);
   const pendingNote = pendingGuests.length
     ? ` ${pendingGuests.length} guest${pendingGuests.length > 1 ? 's are' : ' is'} waitlisted until spots open.`
@@ -2905,7 +2920,9 @@ async function confirmSignup() {
   });
   showToast(isFull
     ? `Added to the waitlist! We'll move you up if a spot opens. 🏐${pendingNote}`
-    : `You're on the roster${tieredEv ? ' for the ' + fmtClock(tierPlan.tier === 2 ? ev.tier2StartTime : ev.startTime) + ' session' : ''}! See you there 🏐${pendingNote}`);
+    : `You're on the roster${!tieredEv ? '' : (tierPlan.n1 && tierPlan.n2)
+        ? ` (${tierPlan.n1} at ${fmtClock(ev.startTime)}, ${tierPlan.n2} at ${fmtClock(ev.tier2StartTime)})`
+        : ' for the ' + fmtClock(tierPlan.tier === 2 ? ev.tier2StartTime : ev.startTime) + ' session'}! See you there 🏐${pendingNote}`);
 }
 
 
@@ -2924,7 +2941,7 @@ function openManageGroup(eventId) {
     <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 16px;background:rgba(34,197,94,.07);border-radius:8px;margin-bottom:8px">
       <div>
         <div style="font-weight:700;color:var(--text)">${he(mine.name)} <span style="font-size:12px;color:var(--success);font-weight:700">YOU</span></div>
-        <div style="font-size:13px;color:var(--muted)">${mine.waitlisted ? '⏳ On the waitlist' : 'Primary registrant'}</div>
+        <div style="font-size:13px;color:var(--muted)">${mine.waitlisted ? '⏳ On the waitlist' : 'Primary registrant'}${!mine.waitlisted && isTiered(ev) ? ` · ${fmtClock(regTier(mine) === 2 ? ev.tier2StartTime : ev.startTime)} session` : ''}</div>
       </div>
       <button class="btn btn-danger btn-sm" onclick="cancelSelfFromGroup('${eventId}')">${mine.waitlisted ? 'Leave Waitlist' : 'Cancel My Spot'}</button>
     </div>`;
@@ -2934,7 +2951,7 @@ function openManageGroup(eventId) {
     <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 16px;background:rgba(255,255,255,.03);border:1px solid var(--border);border-radius:8px;margin-bottom:8px">
       <div>
         <div style="font-weight:600;color:var(--text)">${he(g.name)}</div>
-        <div style="font-size:13px;color:var(--muted)">Guest ${i + 1}</div>
+        <div style="font-size:13px;color:var(--muted)">Guest ${i + 1}${!mine.waitlisted && isTiered(ev) ? ` · ${fmtClock(guestTier(mine, g) === 2 ? ev.tier2StartTime : ev.startTime)} session` : ''}</div>
       </div>
       <button class="btn btn-danger btn-sm" onclick="removeGuestFromSignup('${mine.id}', '${eventId}', ${i})">Remove</button>
     </div>`;
@@ -2983,7 +3000,8 @@ async function addGuestToSignup() {
   // joins the waitlist too so the order stays fair.
   const taken = regs.filter(r => !r.waitlisted).reduce((sum, r) => sum + 1 + (r.guests?.length || 0), 0);
   let roomOk = taken < ev.spots;
-  if (isTiered(ev)) { const rm = tierRoom(ev, regs); roomOk = (regTier(mine) === 2 ? rm.avail2 : rm.avail1) > 0; }
+  let newTier = null;
+  if (isTiered(ev)) { newTier = planNewSignup(ev, regs, !!mine.tier2Only, 1).tier; roomOk = newTier !== null; }
   const hasRoom = !mine.waitlisted && pending.length === 0 && roomOk;
   const btn = document.getElementById('mgmAddBtn');
 
@@ -2996,7 +3014,7 @@ async function addGuestToSignup() {
   try {
     if (btn) btn.disabled = true;
     const update = hasRoom
-      ? { guests: [...guests, { name }] }
+      ? { guests: [...guests, { name, addedAt: Date.now(), ...(newTier ? { tier: newTier } : {}) }] }
       : { waitlistedGuests: [...pending, { name, addedAt: Date.now() }] };
     await setDoc(doc(db, 'registrations', mine.id), update, { merge: true });
     input.value = '';
@@ -3122,7 +3140,7 @@ function buildWaitQueue(regs) {
 // A "tiered" event has two sessions that run on the same date. Session 1 is
 // the event's normal start/end/cost; Session 2 has its own start, end, cost.
 // The first `tier1Spots` sign-ups land in Session 1, everyone after lands in
-// Session 2 and is moved up automatically (with an email) when a Session 1
+// Session 2 (a group can be split) and is moved up automatically when a Session 1
 // spot opens, unless they ticked "I only want Session 2" (reg.tier2Only).
 // events.spots is kept equal to tier1Spots + tier2Spots so every existing
 // total-capacity feature keeps working.
@@ -3170,6 +3188,11 @@ function readTierFields(p) {
 function isTiered(ev) { return !!(ev && ev.tiered && Number(ev.tier1Spots) > 0 && ev.tier2StartTime); }
 // Registrations made before an event became tiered have no tier: they count as Session 1.
 function regTier(r) { return r && r.tier === 2 ? 2 : 1; }
+// Each PERSON has a session: a group can be split across both. A guest with no
+// saved session (older sign-ups) is in the same one as the person who added them.
+function guestTier(r, g) { return g && (g.tier === 1 || g.tier === 2) ? g.tier : regTier(r); }
+// The session of every seated person in a sign-up: the registrant, then guests.
+function partyTiers(r) { return [regTier(r), ...(r.guests || []).map(g => guestTier(r, g))]; }
 function tierCaps(ev) {
   const c1 = Number(ev.tier1Spots) || 0;
   const c2 = Number(ev.tier2Spots) || Math.max(0, (Number(ev.spots) || 0) - c1);
@@ -3179,8 +3202,7 @@ function tierUsage(regs) {
   let u1 = 0, u2 = 0;
   for (const r of regs) {
     if (r.waitlisted) continue;
-    const n = 1 + (r.guests?.length || 0);
-    if (regTier(r) === 2) u2 += n; else u1 += n;
+    for (const t of partyTiers(r)) { if (t === 2) u2++; else u1++; }
   }
   return { u1, u2 };
 }
@@ -3189,19 +3211,17 @@ function tierRoom(ev, regs) {
   const { u1, u2 } = tierUsage(regs);
   return { c1, c2, u1, u2, avail1: Math.max(0, c1 - u1), avail2: Math.max(0, c2 - u2) };
 }
-// Where would a brand-new sign-up land? tier: 1, 2, or null (= waitlist).
-// `size` is the whole party (the person + their guests). A party is kept
-// together: it goes into the first session with room for ALL of them. Only if
-// no session can hold everyone does it take the session with the most room,
-// and whoever doesn't fit waits on the waitlist.
+// Where would a brand-new sign-up land? Seats are filled one person at a time
+// (registrant first, then guests): Session 1 until it's full, then Session 2,
+// and only then the waitlist. "Session 2 only" skips Session 1.
+// seats: a session number for each person who fits. tier: the registrant's
+// session, or null (= whole party waitlisted). avail: how many fit.
 function planNewSignup(ev, regs, tier2Only, size = 1) {
   const room = tierRoom(ev, regs);
-  if (!tier2Only && room.avail1 >= size) return { tier: 1, avail: room.avail1, room };
-  if (room.avail2 >= size) return { tier: 2, avail: room.avail2, room };
-  if (!tier2Only && room.avail1 > 0 && room.avail1 >= room.avail2) return { tier: 1, avail: room.avail1, room };
-  if (room.avail2 > 0) return { tier: 2, avail: room.avail2, room };
-  if (!tier2Only && room.avail1 > 0) return { tier: 1, avail: room.avail1, room };
-  return { tier: null, avail: 0, room };
+  const n1 = tier2Only ? 0 : Math.min(size, room.avail1);
+  const n2 = Math.min(size - n1, room.avail2);
+  const seats = [...Array(n1).fill(1), ...Array(n2).fill(2)];
+  return { tier: seats[0] || null, seats, n1, n2, avail: seats.length, room };
 }
 function tierCost(ev, tier) { return Number(tier === 2 ? ev.tier2Cost : ev.cost) || 0; }
 function money(n) { n = Number(n) || 0; return '$' + (Number.isInteger(n) ? n : n.toFixed(2)); }
@@ -3217,47 +3237,58 @@ function tierRange(ev, tier) {
 }
 
 // Pure planner for staggered events (same output shape as planWaitlistPromotion,
-// plus `tier` and `bumped`). Step 1: open Session 1 spots go to the earliest
-// Session 2 sign-ups who didn't opt out (whole group moves together, and only
-// if it fits). Step 2: any spots that frees up go to the waitlist, in order;
-// "Session 2 only" players can only take a Session 2 spot.
+// plus `tier`, `bumped` and `bumpedNames`). Step 1: open Session 1 spots go to
+// the people in Session 2 who joined earliest (one person at a time, so a group
+// can move up in parts), skipping "Session 2 only" sign-ups. Step 2: any spots
+// left go to the waitlist, in order; "Session 2 only" can only take Session 2.
 function planTierMoves(all, ev) {
   const { c1, c2 } = tierCaps(ev);
   let { u1, u2 } = tierUsage(all);
   const changes = {};
+  // Guests get their session written down before anything moves, so moving the
+  // registrant never drags along a guest who doesn't have a spot to move into.
   const get = (r) => changes[r.id] || (changes[r.id] = {
     reg: r, waitlisted: !!r.waitlisted, tier: regTier(r),
-    guests: [...(r.guests || [])], pending: [...(r.waitlistedGuests || [])],
-    promotedLead: false, promotedGuests: [], bumped: false
+    guests: (r.guests || []).map(g => ({ ...g, tier: guestTier(r, g) })),
+    pending: [...(r.waitlistedGuests || [])],
+    promotedLead: false, promotedGuests: [], bumped: false, bumpedNames: []
   });
-  const bySignup = (a, b) => (((a.signedUpAt?.seconds) || 0) - ((b.signedUpAt?.seconds) || 0)) || (a.id < b.id ? -1 : 1);
 
   if (u1 < c1) {
-    const movable = all.filter(r => !r.waitlisted && r.tier === 2 && !r.tier2Only).sort(bySignup);
-    for (const r of movable) {
-      const n = 1 + (r.guests?.length || 0);
-      if (u1 + n <= c1) { const c = get(r); c.tier = 1; c.bumped = true; u1 += n; u2 -= n; }
+    const movable = [];
+    for (const r of all) {
+      if (r.waitlisted || r.tier2Only) continue;
+      const signedMs = ((r.signedUpAt?.seconds) || 0) * 1000;
+      if (regTier(r) === 2) movable.push({ r, idx: -1, t: signedMs });
+      (r.guests || []).forEach((g, idx) => {
+        if (guestTier(r, g) === 2) movable.push({ r, idx, t: typeof g.addedAt === 'number' ? Math.max(g.addedAt, signedMs) : signedMs });
+      });
+    }
+    movable.sort((a, b) => (a.t - b.t) || (a.r.id < b.r.id ? -1 : a.r.id > b.r.id ? 1 : 0) || (a.idx - b.idx));
+    for (const m of movable) {
+      if (u1 >= c1) break;
+      const c = get(m.r);
+      if (m.idx < 0) { c.tier = 1; c.bumpedNames.push(m.r.name); }
+      else { c.guests[m.idx].tier = 1; c.bumpedNames.push(c.guests[m.idx].name); }
+      c.bumped = true; u1++; u2--;
     }
   }
   for (const entry of buildWaitQueue(all)) {
     if (u1 >= c1 && u2 >= c2) break;
     const r = entry.reg;
+    // A guest can't be seated while the person who added them is still waiting.
+    if (entry.type === 'guest' && r.waitlisted && !changes[r.id]?.promotedLead) continue;
+    const t = (!r.tier2Only && u1 < c1) ? 1 : (u2 < c2 ? 2 : null);
+    if (t === null) continue;
     const c = get(r);
     if (entry.type === 'lead') {
-      let t = null;
-      if (!r.tier2Only && u1 < c1) t = 1; else if (u2 < c2) t = 2;
-      if (t === null) continue;
       c.waitlisted = false; c.promotedLead = true; c.tier = t;
-      if (t === 1) u1++; else u2++;
     } else {
-      if (c.waitlisted) continue;
-      const t = c.tier;
-      if ((t === 1 && u1 >= c1) || (t === 2 && u2 >= c2)) continue;
-      c.guests.push(entry.guest);
+      c.guests.push({ ...entry.guest, tier: t });
       c.pending = c.pending.filter(g => g !== entry.guest);
       c.promotedGuests.push(entry.guest.name);
-      if (t === 1) u1++; else u2++;
     }
+    if (t === 1) u1++; else u2++;
   }
   return Object.values(changes).filter(c => c.promotedLead || c.promotedGuests.length > 0 || c.bumped);
 }
@@ -3335,7 +3366,7 @@ async function runPromotion(eventId) {
       const r = c.reg;
       if (c.promotedLead) { moved += 1; logActivity(eventId, 'promoted', { name: r.name, uid: r.uid, actor: 'system' }); }
       if (c.promotedGuests.length) { moved += c.promotedGuests.length; logActivity(eventId, 'guests_promoted', { name: r.name, uid: r.uid, actor: 'system', guests: c.promotedGuests }); }
-      if (c.bumped) { logActivity(eventId, 'tier_bump', { name: r.name, uid: r.uid, actor: 'system' }); }
+      if (c.bumped) { logActivity(eventId, 'tier_bump', { name: r.name, uid: r.uid, actor: 'system', guests: c.bumpedNames.filter(n => n !== r.name) }); }
     }
     return moved;
   } catch (e) {
@@ -3480,10 +3511,12 @@ async function renderRoster() {
     if (!isTiered(ev)) return '';
     let h = '';
     if (r.tier2Only) h += ` <span style="background:rgba(255,193,7,.15);color:var(--gold);border-radius:100px;padding:2px 9px;font-size:11px;font-weight:700;vertical-align:middle;white-space:nowrap">🔒 ${fmtClock(ev.tier2StartTime)} only · won't be moved up</span>`;
-    else if (!r.waitlisted && regTier(r) === 2) h += ` <span style="background:rgba(91,111,212,.15);color:var(--sky);border-radius:100px;padding:2px 9px;font-size:11px;font-weight:700;vertical-align:middle;white-space:nowrap">⬆ moves up if a ${fmtClock(ev.startTime)} spot opens</span>`;
-    if (isAdmin && !r.waitlisted) h += ` <span style="color:var(--muted);font-size:12px;white-space:nowrap">${money(tierCost(ev, regTier(r)))}</span>`;
+    else if (!r.waitlisted && regTier(r) === 2) h += moveUpBadge();
+    if (isAdmin && !r.waitlisted) h += priceTag(regTier(r));
     return h;
   };
+  const priceTag = (t) => ` <span style="color:var(--muted);font-size:12px;white-space:nowrap">${money(tierCost(ev, t))}</span>`;
+  const moveUpBadge = () => ` <span style="background:rgba(91,111,212,.15);color:var(--sky);border-radius:100px;padding:2px 9px;font-size:11px;font-weight:700;vertical-align:middle;white-space:nowrap">⬆ moves up if a ${fmtClock(ev.startTime)} spot opens</span>`;
 
   // Drag handle + up/down arrows (arrows also work on phones, where HTML5 drag doesn't)
   function moveCellHtml(group, key, idx, total) {
@@ -3534,7 +3567,9 @@ async function renderRoster() {
         </label>
       </td>` : '';
 
-      rows += `<tr id="${paidRowId}" ${dropAttrs} style="${paid && isAdmin ? 'background:rgba(34,197,94,.04)' : ''}">
+      // In a two-session list, only show the people who are in that session.
+      const showLead = !opts.session || regTier(r) === opts.session;
+      if (showLead) rows += `<tr id="${paidRowId}" ${dropAttrs} style="${paid && isAdmin ? 'background:rgba(34,197,94,.04)' : ''}">
         ${moveTd}
         ${paidCell}
         ${needsPayCell}
@@ -3547,6 +3582,13 @@ async function renderRoster() {
 
       for (let gi = 0; gi < (r.guests || []).length; gi++) {
         const g = r.guests[gi];
+        if (opts.session && guestTier(r, g) !== opts.session) continue;
+        let gExtra = '';
+        if (isTiered(ev) && !r.waitlisted) {
+          if (!showLead) gExtra += ` <span style="color:var(--muted);font-size:12px">with ${he(r.name || '')}</span>`;
+          if (!r.tier2Only && guestTier(r, g) === 2) gExtra += moveUpBadge();
+          if (isAdmin) gExtra += priceTag(guestTier(r, g));
+        }
         const gPaid = !!g.paymentReceived;
         const gPaidLabelId = `gpl-${r.id}-${gi}`;
         const gPaidRowId = `gpr-${r.id}-${gi}`;
@@ -3571,7 +3613,7 @@ async function renderRoster() {
           ${gPaidCell}
           ${gNeedsPayCell}
           <td style="color:var(--muted)">${num++}</td>
-          <td style="padding-left:24px"><span style="color:var(--muted)">↳</span> <span style="color:var(--text);font-weight:600">${he(g.name)}</span> <span style="background:rgba(91,111,212,.18);color:var(--sky);border-radius:100px;padding:2px 9px;font-size:11px;font-weight:700;letter-spacing:.3px;text-transform:uppercase;vertical-align:middle">Guest</span>${isAdmin ? ` <button class="btn btn-outline btn-sm" style="padding:1px 7px;font-size:11px" onclick="adminEditGuestName('${r.id}','${eventId}',${gi})" title="Edit guest name">✏️</button>` : ''}</td>
+          <td style="padding-left:24px"><span style="color:var(--muted)">↳</span> <span style="color:var(--text);font-weight:600">${he(g.name)}</span> <span style="background:rgba(91,111,212,.18);color:var(--sky);border-radius:100px;padding:2px 9px;font-size:11px;font-weight:700;letter-spacing:.3px;text-transform:uppercase;vertical-align:middle">Guest</span>${isAdmin ? ` <button class="btn btn-outline btn-sm" style="padding:1px 7px;font-size:11px" onclick="adminEditGuestName('${r.id}','${eventId}',${gi})" title="Edit guest name">✏️</button>` : ''}${gExtra}</td>
           ${isAdmin ? '<td></td>' : ''}
           <td></td>
           ${isAdmin ? `<td><button class="btn btn-danger btn-sm" onclick="adminRemoveGuest('${r.id}', '${eventId}', ${gi})">Remove</button></td>` : ''}
@@ -3621,8 +3663,8 @@ async function renderRoster() {
     // Two stacked lists: Session 1 on top, Session 2 below.
     const room = tierRoom(ev, mainRegs);
     const strip = (t, used, cap) => `<div style="padding:12px 20px;border-bottom:1px solid var(--border);background:rgba(255,193,7,.06);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><span style="font-weight:700;color:var(--gold)">🕐 ${tierRange(ev, t)} CT Session</span><span style="font-size:13px;color:var(--muted)">${money(tierCost(ev, t))} · ${used}/${cap} spots</span></div>`;
-    mainRows = buildRows(displayMainRegs.filter(r => regTier(r) === 1), { noPending: true });
-    const t2Rows = buildRows(displayMainRegs.filter(r => regTier(r) === 2), { noPending: true });
+    mainRows = buildRows(displayMainRegs, { noPending: true, session: 1 });
+    const t2Rows = buildRows(displayMainRegs, { noPending: true, session: 2 });
     sessionStrip = strip(1, room.u1, room.c1);
     tier2Card = `
     <div class="card" style="padding:0;overflow:hidden;margin-top:16px">
@@ -5830,10 +5872,19 @@ async function submitAddPlayer() {
   const existing = regsCache[eventId] || [];
   const mainExisting = existing.filter(r => !r.waitlisted);
   const taken = mainExisting.reduce((s, r) => s + 1 + (r.guests?.length || 0), 0);
-  const addPlan = isTiered(ev) ? planNewSignup(ev, existing, false) : null;
-  const waitlisted = addPlan ? addPlan.tier === null : taken >= ev.spots;
-  const availForAdd = addPlan ? addPlan.avail : ev.spots - taken;
-  const addTierFields = addPlan ? { tier: addPlan.tier || 1, tier2Only: false } : {};
+  // Seats the player and then each guest: Session 1, then Session 2, then waitlist.
+  const seatParty = (allGuests) => {
+    const plan = isTiered(ev) ? planNewSignup(ev, existing, false, 1 + allGuests.length) : null;
+    const avail = plan ? plan.avail : Math.max(0, ev.spots - taken);
+    const waitlisted = avail <= 0;
+    const fit = waitlisted ? 0 : Math.min(allGuests.length, avail - 1);
+    return {
+      waitlisted,
+      guests: allGuests.slice(0, fit).map((g, i) => plan ? { ...g, tier: plan.seats[i + 1] } : g),
+      pendingGuests: allGuests.slice(fit),
+      tierFields: plan ? { tier: plan.tier || 1, tier2Only: false } : {}
+    };
+  };
 
   try {
     if (isExistingTab) {
@@ -5855,19 +5906,19 @@ async function submitAddPlayer() {
         if (!name) return showToast('Please enter a name for all guests.', true);
         guests.push({ name });
       }
-      const fitCount = waitlisted ? 0 : Math.max(0, Math.min(guests.length, availForAdd - 1));
-      const pendingGuests = guests.splice(fitCount);
+      const seat = seatParty(guests);
+      const { waitlisted, pendingGuests } = seat;
       const regRef = await addDoc(collection(db, 'registrations'), {
         eventId,
         uid: m.id,
         name: fullName,
-        guests,
+        guests: seat.guests,
         squadNames,
         waitlisted,
         waitlistedGuests: pendingGuests,
         manual: true,
         addedBy: currentUser.uid,
-        ...addTierFields,
+        ...seat.tierFields,
         signedUpAt: serverTimestamp()
       });
       if (paymentMethod) {
@@ -5876,8 +5927,8 @@ async function submitAddPlayer() {
         });
       }
       closeModal('addPlayerModal');
-      logActivity(eventId, waitlisted ? 'admin_add_waitlist' : 'admin_add', { name: fullName, uid: m.id, actor: 'admin', guests: guests.map(g => g.name) });
-      const guestSuffix = guests.length ? ` +${guests.length} guest${guests.length > 1 ? 's' : ''}` : '';
+      logActivity(eventId, waitlisted ? 'admin_add_waitlist' : 'admin_add', { name: fullName, uid: m.id, actor: 'admin', guests: seat.guests.map(g => g.name) });
+      const guestSuffix = seat.guests.length ? ` +${seat.guests.length} guest${seat.guests.length > 1 ? 's' : ''}` : '';
       showToast(waitlisted ? `${fullName} added to the waitlist.` : `${fullName}${guestSuffix} added to the player list! ✅`);
     } else {
       // --- New player path ---
@@ -5899,20 +5950,20 @@ async function submitAddPlayer() {
         if (!name) return showToast('Please enter a name for all guests.', true);
         guests.push({ name });
       }
-      const fitCount = waitlisted ? 0 : Math.max(0, Math.min(guests.length, availForAdd - 1));
-      const pendingGuests = guests.splice(fitCount);
+      const seat = seatParty(guests);
+      const { waitlisted, pendingGuests } = seat;
       const regRef = await addDoc(collection(db, 'registrations'), {
         eventId,
         uid: null,
         name: `${first} ${last}`,
         skill: skill || null,
-        guests,
+        guests: seat.guests,
         squadNames,
         waitlisted,
         waitlistedGuests: pendingGuests,
         manual: true,
         addedBy: currentUser.uid,
-        ...addTierFields,
+        ...seat.tierFields,
         signedUpAt: serverTimestamp()
       });
       if (email || phone || paymentMethod) {
@@ -5921,8 +5972,8 @@ async function submitAddPlayer() {
         });
       }
       closeModal('addPlayerModal');
-      logActivity(eventId, waitlisted ? 'admin_add_waitlist' : 'admin_add', { name: `${first} ${last}`, uid: null, actor: 'admin', guests: guests.map(g => g.name) });
-      const guestSuffix = guests.length ? ` +${guests.length} guest${guests.length > 1 ? 's' : ''}` : '';
+      logActivity(eventId, waitlisted ? 'admin_add_waitlist' : 'admin_add', { name: `${first} ${last}`, uid: null, actor: 'admin', guests: seat.guests.map(g => g.name) });
+      const guestSuffix = seat.guests.length ? ` +${seat.guests.length} guest${seat.guests.length > 1 ? 's' : ''}` : '';
       showToast(waitlisted ? `${first} ${last} added to the waitlist.` : `${first} ${last}${guestSuffix} added to the player list! ✅`);
     }
   } catch (e) {
