@@ -2756,7 +2756,8 @@ function refreshTierSignupUI() {
   if (!isTiered(ev)) { box.style.display = 'none'; return; }
   box.style.display = '';
   const only2 = !!document.getElementById('checkTier2Only')?.checked;
-  const plan = planNewSignup(ev, regsCache[selectedEventId] || [], only2);
+  const size = 1 + document.querySelectorAll('#guestRows [data-guest-name]').length;
+  const plan = planNewSignup(ev, regsCache[selectedEventId] || [], only2, size);
   const s1 = fmtClock(ev.startTime), s2 = fmtClock(ev.tier2StartTime);
   const r1 = tierRange(ev, 1), r2 = tierRange(ev, 2);
   document.getElementById('esm-tier2only-label').innerHTML = `I only want the <strong>${r2}</strong> session. Don't move me up to the ${s1} session.`;
@@ -2766,7 +2767,9 @@ function refreshTierSignupUI() {
     info = `You'll be in the <strong>${r1} CT</strong> session at <strong>${money(ev.cost)}</strong> per person. Prefer to start later? Check the box below.`;
     unit = ev.cost;
   } else if (plan.tier === 2 && !only2) {
-    info = `The ${s1} session is full, so you'll start in the <strong>${r2} CT</strong> session at <strong>${money(ev.tier2Cost)}</strong> per person. You can still make the ${s1} session: if a spot opens, you'll be moved up automatically at the ${money(ev.cost)} rate and we'll email you. Want to stay in the ${s2} session no matter what? Check the box below.`;
+    info = plan.room.avail1 > 0
+      ? `Only ${plan.room.avail1} spot${plan.room.avail1 > 1 ? 's are' : ' is'} left in the ${s1} session, which isn't enough for your group of ${size}. To keep everyone together, your whole group will start in the <strong>${r2} CT</strong> session at <strong>${money(ev.tier2Cost)}</strong> each. If enough ${s1} spots open up, your group will be moved up automatically at the ${money(ev.cost)} rate and we'll email you. Want to stay in the ${s2} session no matter what? Check the box below.`
+      : `The ${s1} session is full, so you'll start in the <strong>${r2} CT</strong> session at <strong>${money(ev.tier2Cost)}</strong> per person. You can still make the ${s1} session: if a spot opens, you'll be moved up automatically at the ${money(ev.cost)} rate and we'll email you. Want to stay in the ${s2} session no matter what? Check the box below.`;
     unit = ev.tier2Cost;
   } else if (plan.tier === 2) {
     info = `You'll play the <strong>${r2} CT</strong> session only at <strong>${money(ev.tier2Cost)}</strong> per person. You won't be moved to the earlier session.`;
@@ -2789,18 +2792,20 @@ function refreshTierSignupUI() {
   document.getElementById('paymentOptionsGrid').style.gridTemplateColumns = wl ? '1fr' : '';
   document.getElementById('waitlistPayNote').style.display = wl ? 'block' : 'none';
   if (wl) selectPayment('door');
-  updatePriceTotal();
+  updatePriceTotal(true);
 }
 
-function updatePriceTotal() {
+function updatePriceTotal(skipTierRefresh) {
   const ev = eventsCache.find(e => e.id === selectedEventId);
   if (!ev) return;
+  // Staggered events: the session (and price) can change as guests are added, so redo the whole panel.
+  if (isTiered(ev) && !skipTierRefresh) return refreshTierSignupUI();
   const guestCountNow = document.querySelectorAll('#guestRows [data-guest-name]').length;
   let unitCost = ev.cost;
   let available;
   if (isTiered(ev)) {
     const only2 = !!document.getElementById('checkTier2Only')?.checked;
-    const plan = planNewSignup(ev, regsCache[selectedEventId] || [], only2);
+    const plan = planNewSignup(ev, regsCache[selectedEventId] || [], only2, 1 + guestCountNow);
     unitCost = tierCost(ev, (plan.tier === 2 || (plan.tier === null && only2)) ? 2 : 1);
     available = plan.avail;
   } else {
@@ -2855,7 +2860,7 @@ async function confirmSignup() {
 
   const tieredEv = isTiered(ev);
   const tier2Only = tieredEv && !!document.getElementById('checkTier2Only')?.checked;
-  const tierPlan = tieredEv ? planNewSignup(ev, existing, tier2Only) : null;
+  const tierPlan = tieredEv ? planNewSignup(ev, existing, tier2Only, 1 + guests.length) : null;
   const taken = existing.filter(r => !r.waitlisted).reduce((s, r) => s + 1 + (r.guests?.length || 0), 0);
   const available = tierPlan ? tierPlan.avail : Math.max(0, ev.spots - taken);
   const isFull = available <= 0;
@@ -3185,10 +3190,17 @@ function tierRoom(ev, regs) {
   return { c1, c2, u1, u2, avail1: Math.max(0, c1 - u1), avail2: Math.max(0, c2 - u2) };
 }
 // Where would a brand-new sign-up land? tier: 1, 2, or null (= waitlist).
-function planNewSignup(ev, regs, tier2Only) {
+// `size` is the whole party (the person + their guests). A party is kept
+// together: it goes into the first session with room for ALL of them. Only if
+// no session can hold everyone does it take the session with the most room,
+// and whoever doesn't fit waits on the waitlist.
+function planNewSignup(ev, regs, tier2Only, size = 1) {
   const room = tierRoom(ev, regs);
-  if (!tier2Only && room.avail1 > 0) return { tier: 1, avail: room.avail1, room };
+  if (!tier2Only && room.avail1 >= size) return { tier: 1, avail: room.avail1, room };
+  if (room.avail2 >= size) return { tier: 2, avail: room.avail2, room };
+  if (!tier2Only && room.avail1 > 0 && room.avail1 >= room.avail2) return { tier: 1, avail: room.avail1, room };
   if (room.avail2 > 0) return { tier: 2, avail: room.avail2, room };
+  if (!tier2Only && room.avail1 > 0) return { tier: 1, avail: room.avail1, room };
   return { tier: null, avail: 0, room };
 }
 function tierCost(ev, tier) { return Number(tier === 2 ? ev.tier2Cost : ev.cost) || 0; }
