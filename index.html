@@ -389,7 +389,10 @@
       padding: 10px 12px; border-bottom: 1px solid rgba(30,58,122,.4);
     }
     .roster-table.admin-roster tr:last-child { border-bottom: none; }
-    .roster-table.admin-roster tr.guest-tr { margin-left: 22px; padding-left: 10px; }
+    /* Guests: indented, with a gold line and tint so they stand apart from the
+       person who signed them up. !important beats the rows' inline colors. */
+    .roster-table.admin-roster tr.guest-tr { margin-left: 22px; padding-left: 10px; border-left: 5px solid var(--gold) !important; background: rgba(255,193,7,.11) !important; }
+    .roster-table.admin-roster .guest-badge { background: var(--gold) !important; color: var(--navy) !important; }
     .roster-table.admin-roster td { display: block; padding: 0 !important; border: 0 !important; font-size: 13px; }
     .roster-table.admin-roster td:empty { display: none; }
     /* line 1: # · name · remove */
@@ -3613,7 +3616,7 @@ async function renderRoster() {
           ${gPaidCell}
           ${gNeedsPayCell}
           <td style="color:var(--muted)">${num++}</td>
-          <td style="padding-left:24px"><span style="color:var(--muted)">↳</span> <span style="color:var(--text);font-weight:600">${he(g.name)}</span> <span style="background:rgba(91,111,212,.18);color:var(--sky);border-radius:100px;padding:2px 9px;font-size:11px;font-weight:700;letter-spacing:.3px;text-transform:uppercase;vertical-align:middle">Guest</span>${isAdmin ? ` <button class="btn btn-outline btn-sm" style="padding:1px 7px;font-size:11px" onclick="adminEditGuestName('${r.id}','${eventId}',${gi})" title="Edit guest name">✏️</button>` : ''}${gExtra}</td>
+          <td style="padding-left:24px"><span style="color:var(--muted)">↳</span> <span style="color:var(--text);font-weight:600">${he(g.name)}</span> <span class="guest-badge" style="background:rgba(91,111,212,.18);color:var(--sky);border-radius:100px;padding:2px 9px;font-size:11px;font-weight:700;letter-spacing:.3px;text-transform:uppercase;vertical-align:middle">Guest</span>${isAdmin ? ` <button class="btn btn-outline btn-sm" style="padding:1px 7px;font-size:11px" onclick="adminEditGuestName('${r.id}','${eventId}',${gi})" title="Edit guest name">✏️</button>` : ''}${gExtra}</td>
           ${isAdmin ? '<td></td>' : ''}
           <td></td>
           ${isAdmin ? `<td><button class="btn btn-danger btn-sm" onclick="adminRemoveGuest('${r.id}', '${eventId}', ${gi})">Remove</button></td>` : ''}
